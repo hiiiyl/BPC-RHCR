@@ -68,7 +68,7 @@ See docs/INTEGRATION.md for attaching the posterior-capture mixin to the origina
 
 ## Risk semantics
 
-JBPR reports **pre-filter conflict-attempt risk**: the probability that at least one pair proposes a vertex conflict, edge swap, or diagonal crossing during a committed prefix. It separately reports safety-filter intervention probability and expected intervention count. It does not label a safety-filtered discrete conflict attempt as a physical collision. Continuous collision and near-miss claims require a continuous dynamics evaluation.
+JBPR reports **pre-filter conflict-attempt risk**: the probability that at least one pair proposes a vertex conflict, edge swap, occupied-vertex entry, or diagonal crossing during a committed prefix. It separately reports safety-filter intervention probability and expected intervention count. It does not label a safety-filtered discrete conflict attempt as a physical collision. Continuous collision and near-miss claims require a continuous dynamics evaluation.
 
 The risk curve is estimated from the same sampled trajectories for every prefix, so cumulative conflict probability is nondecreasing with prefix length.
 
