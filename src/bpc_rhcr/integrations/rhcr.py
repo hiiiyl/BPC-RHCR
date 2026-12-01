@@ -43,7 +43,7 @@ class RHCRLocalPlannerAdapter:
             SpaceTimePrioritizedPlanner,
             validate_joint_paths,
         )
-        from ..local_repair import ComponentPlanResult
+        from ..risk_aware_local_repair import ComponentPlanResult
 
         repair_ids = set(agent_ids)
         fixed_ids = set(range(len(current_paths))) - repair_ids

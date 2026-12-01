@@ -17,19 +17,10 @@ The prediction model intentionally starts with the same fixed deviation probabil
 
 ## Installation
 
-Requires Python 3.10+ and NumPy. The original RHCR integration adapter also needs SciPy, used by the upstream planner's graph-distance maps.
+Requires Python 3.10+ and NumPy.
 
     python -m pip install -e ".[test]"
     pytest -q
-
-## Core modules
-
-- `joint_posterior.py`: capture the component-level joint posterior before marginal decoding.
-- `belief_predictive_rollout.py`: joint particle rollout and trajectory-level risk estimation.
-- `risk_conflict_graph.py`: risk-weighted pair graph and connected components.
-- `risk_aware_local_repair.py`: selective repair with fixed reservations and validation.
-- `adaptive_commitment.py`: longest prefix selection under a fleet risk budget.
-- `controller.py`: end-to-end RHCR/JBPR/repair/commitment cycle.
 
 ## Minimal use
 
@@ -68,7 +59,7 @@ See docs/INTEGRATION.md for attaching the posterior-capture mixin to the origina
 
 ## Risk semantics
 
-JBPR reports **pre-filter conflict-attempt risk**: the probability that at least one pair proposes a vertex conflict, edge swap, occupied-vertex entry, or diagonal crossing during a committed prefix. It separately reports safety-filter intervention probability and expected intervention count. It does not label a safety-filtered discrete conflict attempt as a physical collision. Continuous collision and near-miss claims require a continuous dynamics evaluation.
+JBPR reports **pre-filter conflict-attempt risk**: the probability that at least one pair proposes a vertex conflict, edge swap, or diagonal crossing during a committed prefix. It separately reports safety-filter intervention probability and expected intervention count. It does not label a safety-filtered discrete conflict attempt as a physical collision. Continuous collision and near-miss claims require a continuous dynamics evaluation.
 
 The risk curve is estimated from the same sampled trajectories for every prefix, so cumulative conflict probability is nondecreasing with prefix length.
 

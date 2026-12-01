@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 
-from ..posterior import JointPosteriorCaptureMixin, capturing_estimator_class, patch_task_history_estimator
+from ..joint_posterior import JointPosteriorCaptureMixin, capturing_estimator_class, patch_task_history_estimator
 
 
 @contextmanager
