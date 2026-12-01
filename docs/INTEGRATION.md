@@ -19,7 +19,7 @@ Set PYTHONPATH to include that directory. The original repository remains unchan
 The accepted RCSR implementation calculates exact or particle joint-state mappings for each interaction component, then marginalizes those mappings for the legacy return value. The capture mixin intercepts those mappings before marginalization.
 
     from urban_lifelong_planning.task_history import TaskHistoryComponentEstimator
-    from bpc_rhcr.posterior import capturing_estimator_class
+    from bpc_rhcr.joint_posterior import capturing_estimator_class
 
     BPCTaskHistoryEstimator = capturing_estimator_class(TaskHistoryComponentEstimator)
     estimator = BPCTaskHistoryEstimator(buildings, 0.25, 256)

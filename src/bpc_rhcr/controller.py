@@ -4,10 +4,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Sequence
 
-from .commitment import AdaptiveCommitmentController, CommitmentDecision
-from .conflict_graph import RiskConflictGraph, build_risk_conflict_graph
-from .local_repair import ComponentPlanner, RepairResult, RiskAwareLocalRepair
-from .predictive import JointBeliefPredictor
+from .adaptive_commitment import AdaptiveCommitmentController, CommitmentDecision
+from .risk_conflict_graph import RiskConflictGraph, build_risk_conflict_graph
+from .risk_aware_local_repair import ComponentPlanner, RepairResult, RiskAwareLocalRepair
+from .belief_predictive_rollout import JointBeliefPredictor
 from .types import JointBelief, Point, RolloutResult
 
 

@@ -1,14 +1,14 @@
 """BPC-RHCR public API."""
-from .commitment import AdaptiveCommitmentController, CommitmentDecision
-from .conflict_graph import RiskConflictGraph, RiskEdge, build_risk_conflict_graph
+from .adaptive_commitment import AdaptiveCommitmentController, CommitmentDecision
+from .risk_conflict_graph import RiskConflictGraph, RiskEdge, build_risk_conflict_graph
 from .controller import BPCController, BPCPlanResult
-from .local_repair import (
+from .risk_aware_local_repair import (
     ComponentPlanResult,
     RepairResult,
     RiskAwareLocalRepair,
 )
-from .posterior import JointPosteriorCaptureMixin, capturing_estimator_class
-from .predictive import JointBeliefPredictor
+from .joint_posterior import JointPosteriorCaptureMixin, capturing_estimator_class
+from .belief_predictive_rollout import JointBeliefPredictor
 from .types import (
     ComponentFactor,
     ConflictEvent,
