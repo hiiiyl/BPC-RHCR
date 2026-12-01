@@ -107,3 +107,62 @@ def test_local_repair_adapter_uses_original_rhcr_and_keeps_fixed_path_unchanged(
     assert validate_joint_paths(
         buildings, updated, list(starts), horizon=4, forbid_following=False
     )
+
+
+
+@pytest.mark.skipif(
+    not os.environ.get("RCSR_REPO_ROOT"),
+    reason="set RCSR_REPO_ROOT to run the upstream BPC/RHCR orchestration smoke test",
+)
+def test_bpc_controller_runs_a_full_cycle_with_original_rhcr():
+    repo_root = Path(os.environ["RCSR_REPO_ROOT"]).resolve()
+    sys.path.insert(0, str(repo_root / "experiments" / "simulator" / "src"))
+
+    import numpy as np
+    from urban_lifelong_planning.rhcr_adapted import RHCRAdapted, RHCRConfig, validate_joint_paths
+    from bpc_rhcr import (
+        AdaptiveCommitmentController,
+        BPCController,
+        ComponentFactor,
+        JointBelief,
+        JointBeliefPredictor,
+        RiskAwareLocalRepair,
+    )
+    from bpc_rhcr.integrations import RHCRLocalPlannerAdapter
+
+    buildings = np.zeros((12, 12), dtype=bool)
+    starts = ((0, 0), (0, 5), (10, 10))
+    goals = ((4, 0), (4, 5), (10, 6))
+    belief = JointBelief(
+        agent_count=3,
+        factors=(ComponentFactor.from_mapping((0, 1, 2), {starts: 1.0}),),
+    )
+    predictor = JointBeliefPredictor(
+        buildings, deviation_probability=0.25, samples=128, seed=23
+    )
+    repair_engine = RiskAwareLocalRepair(
+        predictor, risk_threshold=0.05, intervention_threshold=0.10
+    )
+    controller = BPCController(
+        predictor,
+        AdaptiveCommitmentController((1, 2, 4), risk_budget=1.0),
+        repair_engine=repair_engine,
+    )
+    rhcr = RHCRAdapted(
+        RHCRConfig(planning_window=4, execution_horizon=2),
+        goal_radius=0.0,
+    )
+    result = controller.plan_cycle(
+        buildings=buildings,
+        starts=starts,
+        goals=goals,
+        belief=belief,
+        rhcr_planner=rhcr,
+        local_planner=RHCRLocalPlannerAdapter(goal_radius=0.0),
+    )
+    assert not result.rhcr_fallback
+    assert result.commitment.selected_horizon == 4
+    assert validate_joint_paths(
+        buildings, [list(path) for path in result.paths], list(starts),
+        horizon=4, forbid_following=False
+    )
