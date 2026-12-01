@@ -66,3 +66,44 @@ def test_real_component_task_history_estimator_exports_joint_posterior(tmp_path)
         assert record_distribution.keys() == captured_marginals[agent_id].keys()
         for point, mass in record_distribution.items():
             assert mass == pytest.approx(captured_marginals[agent_id][point], abs=1e-8)
+
+
+
+@pytest.mark.skipif(
+    not os.environ.get("RCSR_REPO_ROOT"),
+    reason="set RCSR_REPO_ROOT to run the upstream RHCR adapter smoke test",
+)
+def test_local_repair_adapter_uses_original_rhcr_and_keeps_fixed_path_unchanged():
+    repo_root = Path(os.environ["RCSR_REPO_ROOT"]).resolve()
+    sys.path.insert(0, str(repo_root / "experiments" / "simulator" / "src"))
+
+    import numpy as np
+    from urban_lifelong_planning.rhcr_adapted import validate_joint_paths
+    from bpc_rhcr.integrations import RHCRLocalPlannerAdapter
+
+    buildings = np.zeros((12, 12), dtype=bool)
+    starts = ((0, 0), (0, 5), (10, 10))
+    goals = ((4, 0), (4, 5), (10, 6))
+    current_paths = (
+        ((0, 0), (1, 0), (2, 0), (3, 0), (4, 0)),
+        ((0, 5), (1, 5), (2, 5), (3, 5), (4, 5)),
+        ((10, 10), (10, 9), (10, 8), (10, 7), (10, 6)),
+    )
+    adapter = RHCRLocalPlannerAdapter(goal_radius=0.0)
+    result = adapter.plan_component(
+        agent_ids=frozenset((0, 1)),
+        starts=starts,
+        goals=goals,
+        current_paths=current_paths,
+        buildings=buildings,
+        horizon=4,
+    )
+    assert result.success, result.reason
+    assert set(result.paths) == {0, 1}
+    assert current_paths[2] == ((10, 10), (10, 9), (10, 8), (10, 7), (10, 6))
+    updated = [list(path) for path in current_paths]
+    for agent_id, path in result.paths.items():
+        updated[agent_id] = list(path)
+    assert validate_joint_paths(
+        buildings, updated, list(starts), horizon=4, forbid_following=False
+    )
