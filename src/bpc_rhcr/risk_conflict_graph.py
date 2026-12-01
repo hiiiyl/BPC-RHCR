@@ -71,8 +71,8 @@ def build_risk_conflict_graph(
         if pair[0] < 0 or pair[1] >= node_count or pair[0] >= pair[1]:
             raise ValueError(f"invalid pair index {pair}")
         if (
-            risk.conflict_probability < risk_threshold
-            and risk.intervention_probability < intervention_threshold
+            (risk.conflict_probability == 0 or risk.conflict_probability < risk_threshold)
+            and (risk.intervention_probability == 0 or risk.intervention_probability < intervention_threshold)
         ):
             continue
         impact = float(costs.get(pair, 1.0))

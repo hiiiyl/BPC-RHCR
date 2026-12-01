@@ -1,12 +1,14 @@
 """Joint Belief Predictive Rollout (JBPR)."""
 from __future__ import annotations
 
+from collections import Counter
+from functools import lru_cache
 from math import isfinite
 from typing import Sequence
 
 import numpy as np
 
-from .motion import legal_cell, legal_transition, propose_joint_moves, resolve_joint_moves
+from .motion import legal_cell, legal_transition, propose_joint_moves, reference_projection, resolve_joint_moves
 from .types import AgentPair, HorizonRisk, JointBelief, PairRisk, RolloutResult, as_point
 
 
@@ -75,108 +77,97 @@ class JointBeliefPredictor:
             raise ValueError("samples must be positive and seed nonnegative")
         holds = self._prepare_holds(paths, horizon, explicit_holds, release_mask)
         rng = np.random.default_rng(run_seed)
+        self._validate_support(belief)
         initial_states = belief.sample(n_samples, rng)
-        for state in initial_states:
-            if len(set(state)) != belief.agent_count:
-                raise ValueError("joint posterior contains duplicate UAV positions")
-            if any(not legal_cell(self.buildings, point) for point in state):
-                raise ValueError("joint posterior contains a blocked or out-of-map position")
+        # One stream per trajectory keeps a shorter request on the same tape
+        # as the corresponding prefix of a longer request.
+        trajectory_seeds = rng.integers(0, 2**63, size=n_samples, dtype=np.int64)
+        references = tuple(zip(*(path[1 : horizon + 1] for path in paths)))
+
+        @lru_cache(maxsize=32768)
+        def project(position, reference):
+            return reference_projection(self.buildings, position, reference)
 
         pairs = [
             (i, j)
             for i in range(belief.agent_count)
             for j in range(i + 1, belief.agent_count)
         ]
-        first_conflict: dict[AgentPair, list[int | None]] = {
-            pair: [None] * n_samples for pair in pairs
-        }
-        conflict_event_steps = {
-            pair: [[] for _ in range(n_samples)] for pair in pairs
-        }
-        first_pair_intervention: dict[AgentPair, list[int | None]] = {
-            pair: [None] * n_samples for pair in pairs
-        }
-        pair_intervention_event_steps = {
-            pair: [[] for _ in range(n_samples)] for pair in pairs
-        }
-        conflict_events_by_step = np.zeros(horizon, dtype=float)
-        interventions_by_step = np.zeros(horizon, dtype=float)
-        fleet_conflict_first: list[int | None] = [None] * n_samples
-        fleet_intervention_first: list[int | None] = [None] * n_samples
+        first_conflict = [Counter() for _ in range(horizon)]
+        conflict_events = [Counter() for _ in range(horizon)]
+        first_pair_intervention = [Counter() for _ in range(horizon)]
+        pair_interventions = [Counter() for _ in range(horizon)]
+        fleet_conflicts = [0] * horizon
+        fleet_interventions = [0] * horizon
+        intervention_counts = [0] * horizon
 
-        for sample_index, initial in enumerate(initial_states):
-            state = tuple(initial)
-            for step in range(1, horizon + 1):
-                references = [paths[i][step] for i in range(belief.agent_count)]
-                step_holds = [holds[step - 1][i] for i in range(belief.agent_count)]
+        for initial, trajectory_seed in zip(initial_states, trajectory_seeds):
+            state = initial
+            tape = np.random.default_rng(trajectory_seed)
+            seen_conflicts: set[AgentPair] = set()
+            seen_interventions: set[AgentPair] = set()
+            fleet_intervened = False
+            for t, (refs, step_holds) in enumerate(zip(references, holds)):
                 proposals = propose_joint_moves(
-                    self.buildings,
-                    state,
-                    references,
-                    step_holds,
-                    self.deviation_probability,
-                    rng,
+                    self.buildings, state, refs, step_holds,
+                    self.deviation_probability, tape, project=project,
                 )
-                outcome = resolve_joint_moves(self.buildings, state, proposals, step)
-                pre_filter_events = [
-                    event for event in outcome.events
+                outcome = resolve_joint_moves(self.buildings, state, proposals, t + 1)
+                conflicts = {
+                    event.agents for event in outcome.events
                     if event.kind != "safety_filter_intervention"
-                ]
-                conflict_events_by_step[step - 1] += len(pre_filter_events)
-                interventions_by_step[step - 1] += len(outcome.intervention_agents)
-                if pre_filter_events and fleet_conflict_first[sample_index] is None:
-                    fleet_conflict_first[sample_index] = step
-                if outcome.intervention_agents and fleet_intervention_first[sample_index] is None:
-                    fleet_intervention_first[sample_index] = step
-                for event in pre_filter_events:
-                    pair = event.agents
-                    if first_conflict[pair][sample_index] is None:
-                        first_conflict[pair][sample_index] = step
-                    conflict_event_steps[pair][sample_index].append(step)
-                for pair in outcome.intervention_pairs:
-                    if first_pair_intervention[pair][sample_index] is None:
-                        first_pair_intervention[pair][sample_index] = step
-                    pair_intervention_event_steps[pair][sample_index].append(step)
+                }
+                if conflicts and not seen_conflicts:
+                    fleet_conflicts[t] += 1
+                conflict_events[t].update(conflicts)
+                first_conflict[t].update(conflicts - seen_conflicts)
+                seen_conflicts.update(conflicts)
+
+                if outcome.intervention_agents and not fleet_intervened:
+                    fleet_interventions[t] += 1
+                    fleet_intervened = True
+                intervention_counts[t] += len(outcome.intervention_agents)
+                pair_interventions[t].update(outcome.intervention_pairs)
+                first_pair_intervention[t].update(outcome.intervention_pairs - seen_interventions)
+                seen_interventions.update(outcome.intervention_pairs)
                 state = outcome.positions
 
         horizon_results: dict[int, HorizonRisk] = {}
-        for prefix in range(1, horizon + 1):
+        cumulative_conflicts: Counter[AgentPair] = Counter()
+        cumulative_events: Counter[AgentPair] = Counter()
+        cumulative_pair_interventions: Counter[AgentPair] = Counter()
+        cumulative_pair_intervention_steps: Counter[AgentPair] = Counter()
+        first_step_sums: Counter[AgentPair] = Counter()
+        fleet_first_count = fleet_intervention_count = total_interventions = total_events = 0
+        for t in range(horizon):
+            prefix = t + 1
+            fleet_first_count += fleet_conflicts[t]
+            fleet_intervention_count += fleet_interventions[t]
+            total_interventions += intervention_counts[t]
+            total_events += sum(conflict_events[t].values())
+            cumulative_conflicts.update(first_conflict[t])
+            cumulative_events.update(conflict_events[t])
+            cumulative_pair_interventions.update(first_pair_intervention[t])
+            cumulative_pair_intervention_steps.update(pair_interventions[t])
+            for pair, count in first_conflict[t].items():
+                first_step_sums[pair] += prefix * count
             pair_results = {}
             for pair in pairs:
-                first = first_conflict[pair]
-                occurred = [time for time in first if time is not None and time <= prefix]
-                intervention_first = first_pair_intervention[pair]
-                pair_intervention_probability = sum(
-                    time is not None and time <= prefix for time in intervention_first
-                ) / n_samples
-                expected_pair_events = sum(
-                    sum(time <= prefix for time in event_steps)
-                    for event_steps in conflict_event_steps[pair]
-                ) / n_samples
-                expected_pair_interventions = sum(
-                    sum(time <= prefix for time in event_steps)
-                    for event_steps in pair_intervention_event_steps[pair]
-                ) / n_samples
+                count = cumulative_conflicts[pair]
                 pair_results[pair] = PairRisk(
                     agents=pair,
-                    conflict_probability=len(occurred) / n_samples,
-                    intervention_probability=pair_intervention_probability,
-                    expected_conflict_events=float(expected_pair_events),
-                    mean_first_conflict_step=float(np.mean(occurred)) if occurred else None,
-                    expected_pair_interventions=float(expected_pair_interventions),
+                    conflict_probability=count / n_samples,
+                    intervention_probability=cumulative_pair_interventions[pair] / n_samples,
+                    expected_conflict_events=cumulative_events[pair] / n_samples,
+                    mean_first_conflict_step=first_step_sums[pair] / count if count else None,
+                    expected_pair_interventions=cumulative_pair_intervention_steps[pair] / n_samples,
                 )
-            fleet_conflicts = sum(
-                time is not None and time <= prefix for time in fleet_conflict_first
-            )
-            fleet_interventions = sum(
-                time is not None and time <= prefix for time in fleet_intervention_first
-            )
             horizon_results[prefix] = HorizonRisk(
                 horizon=prefix,
-                fleet_conflict_probability=fleet_conflicts / n_samples,
-                fleet_intervention_probability=fleet_interventions / n_samples,
-                expected_interventions=float(np.sum(interventions_by_step[:prefix])) / n_samples,
-                expected_conflict_events=float(np.sum(conflict_events_by_step[:prefix])) / n_samples,
+                fleet_conflict_probability=fleet_first_count / n_samples,
+                fleet_intervention_probability=fleet_intervention_count / n_samples,
+                expected_interventions=total_interventions / n_samples,
+                expected_conflict_events=total_events / n_samples,
                 pair_risks=pair_results,
             )
 
@@ -188,6 +179,11 @@ class JointBeliefPredictor:
             deviation_probability=self.deviation_probability,
         )
 
+    def _validate_support(self, belief: JointBelief) -> None:
+        cells = {point for factor in belief.factors for state, _ in factor.states for point in state}
+        if any(not legal_cell(self.buildings, point) for point in cells):
+            raise ValueError("joint posterior contains a blocked or out-of-map position")
+
     @staticmethod
     def _prepare_holds(paths, horizon, explicit_holds, release_mask):
         n_agents = len(paths)
@@ -195,6 +191,9 @@ class JointBeliefPredictor:
         if len(releases) != n_agents:
             raise ValueError("release_mask must contain one flag per agent")
         if explicit_holds is None:
+            # A repair can turn a formerly all-wait plan into a moving path.
+            releases = [release and all(point == path[0] for point in path)
+                        for release, path in zip(releases, paths)]
             return tuple(
                 tuple(
                     bool(paths[i][step] == paths[i][step - 1] and not releases[i])

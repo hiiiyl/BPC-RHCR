@@ -22,13 +22,28 @@ class JointPosteriorCaptureMixin:
         self.last_unconditioned_joint_belief: JointBelief | None = None
         self.last_conditioned_joint_belief: JointBelief | None = None
         self._bpc_pending_factors: list[ComponentFactor] = []
+        self._bpc_current_step: int | None = None
 
     def estimate(self, *args, **kwargs):
-        previous = self.last_joint_belief
-        self._bpc_pending_factors = []
         messages = args[0] if args else kwargs.get("messages")
         if messages is None:
             raise TypeError("RCSR estimate must receive its delivered messages")
+        current_step = args[3] if len(args) > 3 else kwargs.get("current_step")
+        if current_step is None:
+            raise TypeError("RCSR estimate must receive current_step")
+        conditioned = bool(kwargs.get("history_conditioning", False))
+        if current_step != self._bpc_current_step:
+            self.last_joint_belief = None
+            self.last_unconditioned_joint_belief = None
+            self.last_conditioned_joint_belief = None
+            self._bpc_current_step = current_step
+        if conditioned:
+            self.last_conditioned_joint_belief = None
+        else:
+            self.last_unconditioned_joint_belief = None
+            self.last_conditioned_joint_belief = None
+        self.last_joint_belief = self.last_unconditioned_joint_belief
+        self._bpc_pending_factors = []
         try:
             result = super().estimate(*args, **kwargs)
             if not self._bpc_pending_factors:
@@ -42,11 +57,10 @@ class JointPosteriorCaptureMixin:
             )
         except BaseException:
             self._bpc_pending_factors = []
-            self.last_joint_belief = previous
             raise
 
         self.last_joint_belief = belief
-        if bool(kwargs.get("history_conditioning", False)):
+        if conditioned:
             self.last_conditioned_joint_belief = belief
         else:
             self.last_unconditioned_joint_belief = belief
@@ -95,7 +109,7 @@ def patch_task_history_estimator(module_name: str = "urban_lifelong_planning.tas
     The patch is process-local. Use one worker process per episode, as the
     original RCSR experiment runner does. The yielded class exposes
     last_instance, whose last_joint_belief contains the most recent successful
-    prior or history-conditioned posterior.
+    prior or history-conditioned posterior for the current planning step.
     """
     module = import_module(module_name)
     original = module.TaskHistoryComponentEstimator

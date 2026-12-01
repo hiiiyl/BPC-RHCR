@@ -77,3 +77,28 @@ def test_failed_history_conditioning_retains_last_valid_prior():
     with pytest.raises(RuntimeError, match="zero-likelihood"):
         estimator.estimate(messages, {}, [], 0, history_conditioning=True)
     assert estimator.get_joint_belief() is prior
+
+
+def test_failed_conditioning_clears_stale_capture_from_previous_cycle():
+    class Estimator(_DummyComponentEstimator):
+        def estimate(self, messages, paths, actions, current_step, history_conditioning=False):
+            if history_conditioning and current_step != 0:
+                raise RuntimeError("zero-likelihood")
+            return self._exact((0, 1), (), ())
+
+    estimator = capturing_estimator_class(Estimator)()
+    messages = [object(), object()]
+    estimator.estimate(messages, {}, [], 0, history_conditioning=True)
+    old = estimator.get_joint_belief(conditioned=True)
+    estimator.estimate(messages, {}, [], 2)
+    fresh = estimator.get_joint_belief(conditioned=False)
+    assert fresh is not old
+    with pytest.raises(RuntimeError, match="zero-likelihood"):
+        estimator.estimate(messages, {}, [], 2, history_conditioning=True)
+    assert estimator.get_joint_belief() is fresh
+    with pytest.raises(RuntimeError, match="no successful"):
+        estimator.get_joint_belief(conditioned=True)
+    with pytest.raises(RuntimeError, match="zero-likelihood"):
+        estimator.estimate(messages, {}, [], 4, history_conditioning=True)
+    with pytest.raises(RuntimeError, match="no successful"):
+        estimator.get_joint_belief()

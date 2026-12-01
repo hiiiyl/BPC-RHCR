@@ -64,9 +64,12 @@ Fleet risk is
 \]
 
 The same sampled trajectories are evaluated at every prefix. Consequently,
-the empirical cumulative risk is non-decreasing in \(h\). The implementation
-also reports expected conflict-event counts, intervention probability, and
-expected intervention counts.
+the empirical cumulative risk is non-decreasing in \(h\). A pair contributes
+at most one conflict count per step, even when several categories apply.
+First-conflict time is the conditional mean of the first 1-based step among
+trajectories with a conflict by that prefix. Fleet intervention counts
+measure UAV-steps. Pair intervention counts measure pair-steps attributed to
+a blocker by the ordered filter.
 
 ## 3. Risk-weighted conflict graph
 
@@ -79,8 +82,8 @@ At the selected analysis horizon, create one graph node per UAV. Add an edge
 \hat\eta_{ij}\ge\tau_I,
 \]
 
-where \(\hat\eta_{ij}\) is the probability that the safety filter intervenes
-on at least one member of the pair. The edge weight is an optional impact-cost
+Here \(\hat\eta_{ij}\) is the probability that the ordered filter attributes a
+blocked move to the pair at least once in the prefix. The edge weight is an optional impact-cost
 multiplier times \(\hat\rho_{ij}+\hat\eta_{ij}\).
 
 Connected components of this graph define candidate local-repair groups.
@@ -131,7 +134,7 @@ a guarantee of safety.
     repaired_paths = selective_local_repair(risk_graph, nominal_paths)
     final_rollout = JBPR(joint_belief, repaired_paths)
     commitment = longest_prefix_within_risk_budget(final_rollout)
-    issue(repaired_paths[:, 1:commitment + 1])
+    issue(repaired_references, modeled_holds, commitment)
 
 ## 7. Assumptions and current scope
 

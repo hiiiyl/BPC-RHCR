@@ -1,7 +1,9 @@
 """Graph tracker and ordered joint safety-filter model matching RCSR."""
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass
+from itertools import combinations
 from math import hypot
 from typing import Sequence
 
@@ -128,20 +130,37 @@ def detect_conflict_events(
 ) -> tuple[ConflictEvent, ...]:
     """Record intended conflicts before the safety filter modifies proposals."""
     events: list[ConflictEvent] = []
-    for i in range(len(positions)):
-        for j in range(i + 1, len(positions)):
-            pair = (i, j)
-            a, b = positions[i], positions[j]
-            pa, pb = proposals[i], proposals[j]
-            if pa == pb:
-                events.append(ConflictEvent(step, pair, "vertex_conflict"))
-            if pa == b and pb == a and a != b:
-                events.append(ConflictEvent(step, pair, "edge_swap"))
-            elif pa == b or pb == a:
+    start_owners = {point: i for i, point in enumerate(positions)}
+    destinations = defaultdict(list)
+    diagonals = defaultdict(list)
+    for i, (start, end) in enumerate(zip(positions, proposals)):
+        destinations[end].append(i)
+        j = start_owners.get(end)
+        if j is not None and i != j:
+            pair = (min(i, j), max(i, j))
+            if proposals[j] == start:
+                if i < j:
+                    events.append(ConflictEvent(step, pair, "edge_swap"))
+            else:
                 events.append(ConflictEvent(step, pair, "occupied_vertex_entry"))
-            if diagonals_cross(a, pa, b, pb):
-                events.append(ConflictEvent(step, pair, "diagonal_crossing"))
-    return tuple(events)
+        midpoint = _diagonal_midpoint(start, end)
+        if midpoint is not None:
+            diagonals[midpoint].append(i)
+    for agents in destinations.values():
+        for pair in combinations(agents, 2):
+            events.append(ConflictEvent(step, pair, "vertex_conflict"))
+    for agents in diagonals.values():
+        for i, j in combinations(agents, 2):
+            # Reversing a diagonal is already classified as a swap.
+            if proposals[i] != positions[j] or proposals[j] != positions[i]:
+                events.append(ConflictEvent(step, (i, j), "diagonal_crossing"))
+    return tuple(sorted(events, key=lambda event: (event.agents, event.kind)))
+
+
+def _diagonal_midpoint(start: Point, end: Point) -> Point | None:
+    if abs(start[0] - end[0]) == abs(start[1] - end[1]) == 1:
+        return start[0] + end[0], start[1] + end[1]
+    return None
 
 
 def resolve_joint_moves(
@@ -162,6 +181,9 @@ def resolve_joint_moves(
     raw = tuple(as_point(point) for point in proposals)
     events = list(detect_conflict_events(starts, raw, step))
     accepted: list[Point] = []
+    start_owners = {point: i for i, point in enumerate(starts)}
+    accepted_owners: dict[Point, int] = {}
+    accepted_diagonals: dict[Point, int] = {}
     intervention_agents: set[int] = set()
     intervention_pairs: set[AgentPair] = set()
 
@@ -171,17 +193,15 @@ def resolve_joint_moves(
         blockers: set[int] = set()
         if not legal_transition(buildings, current, candidate):
             candidate = current
-        if candidate != current:
-            for j in range(i):
-                if diagonals_cross(current, candidate, starts[j], accepted[j]):
-                    blockers.add(j)
-                    candidate = current
-                    break
-        if candidate != current and candidate in starts:
-            blockers.update(j for j, point in enumerate(starts) if point == candidate)
+        midpoint = _diagonal_midpoint(current, candidate)
+        if midpoint in accepted_diagonals:
+            blockers.add(accepted_diagonals[midpoint])
             candidate = current
-        if candidate in accepted:
-            blockers.update(j for j, point in enumerate(accepted) if point == candidate)
+        if candidate != current and candidate in start_owners:
+            blockers.add(start_owners[candidate])
+            candidate = current
+        if candidate in accepted_owners:
+            blockers.add(accepted_owners[candidate])
             candidate = current
         if candidate != proposed:
             intervention_agents.add(i)
@@ -189,6 +209,9 @@ def resolve_joint_moves(
                 intervention_pairs.add((min(i, j), max(i, j)))
                 events.append(ConflictEvent(step, (min(i, j), max(i, j)), "safety_filter_intervention"))
         accepted.append(candidate)
+        accepted_owners[candidate] = i
+        if candidate != current and midpoint is not None:
+            accepted_diagonals[midpoint] = i
 
     if len(set(accepted)) != len(accepted):
         raise AssertionError("ordered safety filter produced duplicate occupied cells")
@@ -208,14 +231,19 @@ def propose_joint_moves(
     explicit_holds: Sequence[bool],
     deviation_probability: float,
     rng,
+    *,
+    project=None,
 ) -> tuple[Point, ...]:
     if not (len(positions) == len(references) == len(explicit_holds)):
         raise ValueError("positions, references and hold flags must have equal length")
+    if project is None:
+        def project(position, reference):
+            return reference_projection(buildings, position, reference)
     proposals = []
     for position, reference, explicit_hold in zip(positions, references, explicit_holds):
         deviation_draw = rng.random()
         if explicit_hold or deviation_draw < deviation_probability:
             proposals.append(position)
         else:
-            proposals.append(reference_projection(buildings, position, reference))
+            proposals.append(project(position, reference))
     return tuple(proposals)

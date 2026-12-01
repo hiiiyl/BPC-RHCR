@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from math import hypot
 from typing import Mapping, Protocol, Sequence
 
+import numpy as np
+
 from .risk_conflict_graph import RiskConflictGraph, build_risk_conflict_graph
 from .motion import validate_joint_paths
 from .belief_predictive_rollout import JointBeliefPredictor
@@ -95,20 +97,31 @@ class RiskAwareLocalRepair:
         planner: ComponentPlanner,
         initial_rollout: RolloutResult | None = None,
         release_mask: Sequence[bool] | None = None,
+        risk_threshold: float | None = None,
+        intervention_threshold: float | None = None,
+        forbid_following: bool = False,
     ) -> RepairResult:
+        if not np.array_equal(self.predictor.buildings, np.asarray(buildings, dtype=bool)):
+            raise ValueError("repair map differs from the JBPR prediction map")
         paths = tuple(tuple(tuple(point) for point in path) for path in candidate_paths)
         if len(paths) != belief.agent_count or len(starts) != belief.agent_count or len(goals) != belief.agent_count:
             raise ValueError("starts, goals, paths and belief must have the same fleet size")
         before = initial_rollout or self.predictor.predict(
             belief, paths, horizon=horizon, release_mask=release_mask
         )
+        if before.deviation_probability != self.predictor.deviation_probability:
+            raise ValueError("initial rollout and repair use different execution deviation probabilities")
         if before.max_horizon < horizon:
             raise ValueError("initial rollout does not cover the repair horizon")
+        if risk_threshold is None:
+            risk_threshold = self.risk_threshold
+        if intervention_threshold is None:
+            intervention_threshold = self.intervention_threshold
         graph_before = build_risk_conflict_graph(
             before.at(horizon),
             node_count=belief.agent_count,
-            risk_threshold=self.risk_threshold,
-            intervention_threshold=self.intervention_threshold,
+            risk_threshold=risk_threshold,
+            intervention_threshold=intervention_threshold,
         )
         current_rollout = before
         current_paths = paths
@@ -133,6 +146,8 @@ class RiskAwareLocalRepair:
                     horizon=len(current_paths[0]) - 1,
                 )
                 if not proposal.success:
+                    if not proposal.blocker_ids <= set(range(belief.agent_count)):
+                        raise ValueError("component planner returned an invalid blocker ID")
                     new_blockers = set(proposal.blocker_ids) - repair_ids
                     if new_blockers and expansion_count < self.max_component_expansions:
                         repair_ids.update(new_blockers)
@@ -153,7 +168,7 @@ class RiskAwareLocalRepair:
                     buildings,
                     candidate,
                     starts,
-                    forbid_following=self.forbid_following,
+                    forbid_following=self.forbid_following or forbid_following,
                 ):
                     failed.append(tuple(sorted(repair_ids)))
                     break
@@ -191,8 +206,8 @@ class RiskAwareLocalRepair:
         graph_after = build_risk_conflict_graph(
             current_rollout.at(horizon),
             node_count=belief.agent_count,
-            risk_threshold=self.risk_threshold,
-            intervention_threshold=self.intervention_threshold,
+            risk_threshold=risk_threshold,
+            intervention_threshold=intervention_threshold,
         )
         return RepairResult(
             paths=current_paths,
