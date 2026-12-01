@@ -12,7 +12,7 @@ Expose the original experiment simulator package to Python. From a local checkou
 
     <RCSR-RHCR checkout>/experiments/simulator/src
 
-Set PYTHONPATH to include that directory. The original repository remains unchanged.
+Set PYTHONPATH to include that directory. Install SciPy as well (`python -m pip install scipy`); the original RHCR planner uses SciPy sparse graph distances. The original repository remains unchanged.
 
 ## 2. Capture the Component + Task-History joint posterior
 

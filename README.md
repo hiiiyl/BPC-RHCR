@@ -17,10 +17,19 @@ The prediction model intentionally starts with the same fixed deviation probabil
 
 ## Installation
 
-Requires Python 3.10+ and NumPy.
+Requires Python 3.10+ and NumPy. The original RHCR integration adapter also needs SciPy, used by the upstream planner's graph-distance maps.
 
     python -m pip install -e ".[test]"
     pytest -q
+
+## Core modules
+
+- `joint_posterior.py`: capture the component-level joint posterior before marginal decoding.
+- `belief_predictive_rollout.py`: joint particle rollout and trajectory-level risk estimation.
+- `risk_conflict_graph.py`: risk-weighted pair graph and connected components.
+- `risk_aware_local_repair.py`: selective repair with fixed reservations and validation.
+- `adaptive_commitment.py`: longest prefix selection under a fleet risk budget.
+- `controller.py`: end-to-end RHCR/JBPR/repair/commitment cycle.
 
 ## Minimal use
 
