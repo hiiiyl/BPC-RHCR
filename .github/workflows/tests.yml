@@ -13,4 +13,10 @@ jobs:
         with:
           python-version: "3.11"
       - run: python -m pip install -e ".[test]"
-      - run: pytest -q
+      - name: Checkout accepted RCSR baseline for integration test
+        run: git clone --depth 1 https://github.com/hiiiyl/RCSR-RHCR.git ../RCSR-RHCR
+      - name: Run unit and RCSR integration tests
+        env:
+          RCSR_REPO_ROOT: ../RCSR-RHCR
+          PYTHONPATH: ../RCSR-RHCR/experiments/simulator/src
+        run: pytest -q
