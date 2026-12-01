@@ -73,7 +73,7 @@ def test_cumulative_trajectory_risk_is_non_decreasing():
         [(4, 0), (3, 0), (2, 0)],
     ]
     predictor = JointBeliefPredictor(
-        np.zeros((6, 4), dtype=bool), deviation_probability=0.0, samples=64
+        np.zeros((4, 6), dtype=bool), deviation_probability=0.0, samples=64
     )
     result = predictor.predict(belief, paths, horizon=2)
     assert result.at(1).fleet_conflict_probability == 0.0
@@ -88,7 +88,7 @@ def test_risk_graph_and_adaptive_commitment():
         [(4, 0), (3, 0), (2, 0)],
     ]
     predictor = JointBeliefPredictor(
-        np.zeros((6, 4), dtype=bool), deviation_probability=0.0, samples=64
+        np.zeros((4, 6), dtype=bool), deviation_probability=0.0, samples=64
     )
     result = predictor.predict(belief, paths, horizon=2)
     graph = build_risk_conflict_graph(
