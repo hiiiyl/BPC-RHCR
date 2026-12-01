@@ -12,31 +12,37 @@ import pytest
     not os.environ.get("RCSR_REPO_ROOT"),
     reason="set RCSR_REPO_ROOT to run the upstream RCSR integration smoke test",
 )
-def test_real_component_task_history_estimator_exports_joint_posterior():
+def test_real_component_task_history_estimator_exports_joint_posterior(tmp_path):
     repo_root = Path(os.environ["RCSR_REPO_ROOT"]).resolve()
     simulator_src = repo_root / "experiments" / "simulator" / "src"
-    tape_path = (
-        repo_root
-        / "experiments"
-        / "simulator"
-        / "tapes"
-        / "seed_9400"
-        / "tape.json"
-    )
     assert simulator_src.is_dir()
-    assert tape_path.is_file()
     sys.path.insert(0, str(simulator_src))
 
+    from urban_lifelong_planning.formal_random_tape import build_tape, write_tape
+    from urban_lifelong_planning.lifelong_city_env import LifelongConfig
     from urban_lifelong_planning.revision_experiment import EpisodeSpec, run_episode
     from bpc_rhcr.integrations.rcsr_component import capture_task_history_posterior
+
+    seed = 9400
+    fleet = 6
+    steps = 24
+    config = LifelongConfig(
+        seed=seed,
+        episode_steps=steps,
+        num_drones=fleet,
+        active_targets=2 * fleet,
+        initial_energy=1500.0,
+    )
+    tape_path = tmp_path / "bpc_capture_smoke_tape.json"
+    write_tape(tape_path, build_tape(seed, config))
 
     spec = EpisodeSpec(
         experiment="bpc_component_capture_smoke",
         method="RCSR-Component-Task-History",
-        seed=9400,
+        seed=seed,
         delay=2,
-        fleet=6,
-        steps=24,
+        fleet=fleet,
+        steps=steps,
         observational_probability_trace=True,
     )
     with capture_task_history_posterior() as Capture:
