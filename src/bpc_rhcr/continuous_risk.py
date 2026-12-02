@@ -184,7 +184,7 @@ def swept_obstacle_hits(starts, ends, buildings, radius, cell_size=1.):
     starts, ends = np.asarray(starts, float), np.asarray(ends, float)
     grid = np.asarray(buildings, bool)
     result = np.zeros(starts.shape[:-1], dtype=bool)
-    lower_cell = np.floor((np.minimum(starts, ends) - radius) / cell_size).astype(int)
+    lower_cell = (np.ceil((np.minimum(starts, ends) - radius) / cell_size) - 1).astype(int)
     upper_cell = np.floor((np.maximum(starts, ends) + radius) / cell_size).astype(int)
     spans = np.max((upper_cell - lower_cell).reshape(-1, 2), axis=0)
     for dx in range(int(spans[0]) + 1):
@@ -225,7 +225,7 @@ class DynamicsStep:
 
 
 def integrate_waypoints(positions, velocities, grid_targets, holds, buildings,
-                        config=None, *, return_trace=False, collect_risk=True, use_acceleration=True):
+                        config=None, *, return_trace=False, collect_risk=True, use_acceleration=True, collect_minimum=True):
     """Vectorized upstream PD/semi-implicit-Euler step, with swept geometry.
 
     Inputs have shape ``(..., UAVs, 2)``; holds broadcast to ``(..., UAVs)``.
@@ -247,7 +247,7 @@ def integrate_waypoints(positions, velocities, grid_targets, holds, buildings,
             np.ascontiguousarray(p.reshape(-1, n, 2)), np.ascontiguousarray(v.reshape(-1, n, 2)),
             np.ascontiguousarray(np.broadcast_to(targets, p.shape).reshape(-1, n, 2)),
             np.asarray(buildings, bool), cfg.cell_size, cfg.control_dt, cfg.substeps_per_planning_step,
-            cfg.v_max, cfg.a_max, cfg.robot_radius, cfg.Kp, cfg.Kd, cfg.close_distance, collect_risk)
+            cfg.v_max, cfg.a_max, cfg.robot_radius, cfg.Kp, cfg.Kd, cfg.close_distance, collect_risk, collect_minimum)
         return DynamicsStep(values[0].reshape(physical_shape), values[1].reshape(physical_shape),
                             values[2].reshape(pair_shape), values[3].reshape(pair_shape),
                             values[4].reshape(agent_shape), values[5].reshape(agent_shape),
@@ -276,7 +276,8 @@ def integrate_waypoints(positions, velocities, grid_targets, holds, buildings,
             close |= proximity
             obstacles |= obstruction
             boundaries |= outside
-            minimum = np.minimum(minimum, np.sqrt(squared))
+            if collect_minimum:
+                minimum = np.minimum(minimum, np.sqrt(squared))
             if return_trace:
                 traces.append(DynamicsTrace(p.copy(), v.copy(), hit, proximity, obstruction, outside))
     return DynamicsStep(p, v, contacts, close, obstacles, boundaries, effort, minimum, tuple(traces))
@@ -425,6 +426,7 @@ class ContinuousRiskPredictor:
         self._project = lru_cache(maxsize=32768)(lambda p, r: reference_projection(self.buildings, p, r))
         self._cache = {}
         self._draw_cache = {}
+        self._prefix_cache = {}
         self.evaluations = 0
 
     def evaluate(self, paths, holds=None, horizon=None):
@@ -467,19 +469,27 @@ class ContinuousRiskPredictor:
         interventions = np.zeros(samples)
         effort = np.zeros((samples, n))
         horizons = {}
+        prefix = ()
         for t in range(horizon):
             refs = tuple(p[t + 1] for p in paths)
+            prefix += ((refs, holds[t]),)
+            cached = self._prefix_cache.get(prefix)
+            if cached is not None:
+                (states, positions, velocities, discrete, contacts, close, obstacles,
+                 boundaries, waits, interventions, effort, summary) = cached
+                horizons[t + 1] = summary
+                continue
             next_states, conflict, intervention = _advance_grid(self.buildings, states, refs, holds[t], draws[t], self.deviation_probability, self._project)
-            waits += np.all(next_states == states, axis=-1).sum(axis=-1)
-            interventions += intervention.sum(axis=-1)
-            physical = integrate_waypoints(positions, velocities, next_states, holds[t], self.buildings, self.config)
+            waits = waits + np.all(next_states == states, axis=-1).sum(axis=-1)
+            interventions = interventions + intervention.sum(axis=-1)
+            physical = integrate_waypoints(positions, velocities, next_states, holds[t], self.buildings, self.config, collect_minimum=False)
             states, positions, velocities = next_states, physical.positions, physical.velocities
-            discrete |= conflict
-            contacts |= physical.pair_contacts
-            close |= physical.pair_close
-            obstacles |= physical.obstacles
-            boundaries |= physical.boundaries
-            effort += physical.acceleration_effort
+            discrete = discrete | conflict
+            contacts = contacts | physical.pair_contacts
+            close = close | physical.pair_close
+            obstacles = obstacles | physical.obstacles
+            boundaries = boundaries | physical.boundaries
+            effort = effort + physical.acceleration_effort
             pair_matrix = np.zeros((samples, n, n), dtype=bool)
             pair_matrix[:, left, right] = close
             agent_unsafe = obstacles | boundaries | pair_matrix.any(axis=1) | pair_matrix.any(axis=2)
@@ -494,6 +504,12 @@ class ContinuousRiskPredictor:
                 tuple(map(float, agent_unsafe.mean(axis=0))),
                 {(int(left[col]), int(right[col])): float(pair_probabilities[col])
                  for col in np.flatnonzero(pair_probabilities)},
+            )
+            if len(self._prefix_cache) >= 128:
+                self._prefix_cache.pop(next(iter(self._prefix_cache)))
+            self._prefix_cache[prefix] = (
+                states, positions, velocities, discrete, contacts, close, obstacles,
+                boundaries, waits, interventions, effort, horizons[t + 1],
             )
         result = ContinuousForecast(horizons, samples, self.seed, self.belief.telemetry_age)
         self.evaluations += 1

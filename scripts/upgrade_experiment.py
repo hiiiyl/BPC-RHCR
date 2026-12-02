@@ -27,6 +27,7 @@ from bpc_rhcr.dynamics_controller import DynamicsAwareBPCController, DynamicsAwa
 from bpc_rhcr.fast_rollout import CompiledJointBeliefPredictor
 from bpc_rhcr.progress_repair import ProgressRepairConfig
 from bpc_rhcr.integrations import RHCRLocalPlannerAdapter
+from bpc_rhcr.integrations.posterior_allocator import PosteriorServiceAllocator
 from formal_experiment import Capture, ObservedTapeEnv, config_for, notice
 from upgrade_baselines import (
     RCSRBaselineCommands, frozen_a5_decision, forecast_commands, RCSR_REVISION, A5_REVISION,
@@ -45,6 +46,9 @@ ARMS = {
     "A5": "Frozen A5 at 2177a2a: first-step risk, short repair and dispatch",
     "A6": "Task-conditioned multi-step progress repair and commitment, continuous-risk ablation",
     "DA": "Multi-step progress repair + causal position/velocity particles + swept continuous risk",
+    "DP": "DA with posterior expected service-region assignment",
+    "DG": "Posterior service allocation and unchanged physical budget with a 0.25 pre-filter conflict threshold",
+
 }
 
 
@@ -138,6 +142,8 @@ def _json_scalar(value):
 def run_episode(seed, fleet, delay, arm, steps, tape_path, samples=128, *,
                 controller_config=None, record_commands=False):
     cfg = controller_config or DynamicsAwareConfig()
+    if arm == "DG":
+        cfg = replace(cfg, repair=replace(cfg.repair, discrete_budget=.25))
     setup = config_for(seed, fleet, steps)
     env = ObservedTapeEnv(setup, tape_path)
     initial_ids = set(env.target_pool.active)
@@ -149,7 +155,7 @@ def run_episode(seed, fleet, delay, arm, steps, tape_path, samples=128, *,
     nominal = RHCRAdapted(RHCRConfig(planning_window=8, execution_horizon=2), goal_radius=setup.goal_radius)
     local = RHCRLocalPlannerAdapter(goal_radius=setup.goal_radius)
     baseline = RCSRBaselineCommands(env.building_mask)
-    control = DynamicsAwareBPCController(predictor, replace(cfg, use_continuous_risk=arm == "DA"))
+    control = DynamicsAwareBPCController(predictor, replace(cfg, use_continuous_risk=arm in ("DA", "DP", "DG")))
     ledger_paths, ledgers = [{} for _ in range(fleet)], [[] for _ in range(fleet)]
     commands, cycles, command_trace = [], [], []
     wait_ages = [0] * fleet
@@ -181,6 +187,8 @@ def run_episode(seed, fleet, delay, arm, steps, tape_path, samples=128, *,
                 starts = select_joint_starts(distributions, env.building_mask)
         except PlanningFailure:
             failed = True
+        if arm in ("DP", "DG"):
+            env.allocator = PosteriorServiceAllocator(distributions, setup.goal_radius)
         env._allocate_idle([message.position for message in messages])
         goals = [env.target_pool.active[env.assignments[i]].position if i in env.assignments
                  else starts[i] for i in range(fleet)]
@@ -192,7 +200,7 @@ def run_episode(seed, fleet, delay, arm, steps, tape_path, samples=128, *,
         if failed:
             # Use a supported collision-free complete joint state if marginal
             # start selection itself failed. Explicit hold does not need a route.
-            if arm in ("A6", "DA") and len(set(starts)) != fleet:
+            if arm in ("A6", "DA", "DP", "DG") and len(set(starts)) != fleet:
                 starts = list(belief.sample(1, np.random.default_rng(predictor.seed))[0])
             paths = tuple((point, point) for point in starts)
         old_paths = paths
@@ -217,10 +225,10 @@ def run_episode(seed, fleet, delay, arm, steps, tape_path, samples=128, *,
             indices, references = decision.indices, decision.references
             risks, raw_risk, repaired_first = decision.risks, decision.raw_first_risk, decision.repaired_first_risk
             accepted, attempts, reasons = decision.accepted, decision.attempts, decision.reasons
-        elif arm in ("A6", "DA"):
+        elif arm in ("A6", "DA", "DP", "DG"):
             decision = control.refine_paths(
                 paths=paths, starts=starts, goals=goals, belief=belief,
-                telemetry=physical.snapshots[anchor] if arm == "DA" else None,
+                telemetry=physical.snapshots[anchor] if arm in ("DA", "DP", "DG") else None,
                 commands=commands, now=now, local_planner=local,
                 assigned=env.assignments, wait_ages=wait_ages, planner_fallback=fallback,
                 forbid_following=nominal.forbid_following,
@@ -289,6 +297,7 @@ def run_episode(seed, fleet, delay, arm, steps, tape_path, samples=128, *,
             "raw_first_risk": raw_risk, "repaired_first_risk": repaired_first,
             "risk": risks, "outcome": observed,
             "over_budget": risks[selected] > .05,
+            "policy_discrete_budget": cfg.repair.discrete_budget if arm in ("A6", "DA", "DP", "DG") else .05,
             "planning_cpu_ms": planning_cpu_ms, "planning_ms": planning_ms,
             "start_error": error, "repair_attempts": attempts, "repairs_accepted": len(accepted),
             "repair_reasons": reasons, "first_kinds": dict(kinds),
@@ -301,7 +310,7 @@ def run_episode(seed, fleet, delay, arm, steps, tape_path, samples=128, *,
             "continuous_outcome": {h: {kind: int(any(row[kind] for row in physical_actual[:h]))
                                          for kind in ("contact", "close", "obstacle", "boundary", "unsafe")}
                                    for h in range(1, issued + 1)},
-            "telemetry_step": anchor if arm == "DA" else None,
+            "telemetry_step": anchor if arm in ("DA", "DP", "DG") else None,
         })
     summary = env.summary()
     completed = env.target_pool.completed
@@ -383,6 +392,7 @@ def main():
         "delays": args.delays, "steps": args.steps, "samples": args.samples,
         "arms": args.arms, "arm_definitions": {a: ARMS[a] for a in args.arms}, "budget": .05,
         "controller_config": asdict(config), "record_commands": args.record_commands,
+        "arm_discrete_budgets": {"DG": .25} if "DG" in args.arms else {},
         "workers": args.workers, "python": platform.python_version(),
         "packages": {name: importlib.metadata.version(name) for name in ("numpy", "scipy", "numba")},
         "frozen_a5_revision": A5_REVISION, "upstream_revision": RCSR_REVISION,

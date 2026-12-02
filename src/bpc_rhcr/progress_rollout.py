@@ -50,6 +50,7 @@ class JointProgressEvaluator:
             raise ValueError("joint posterior contains a blocked or out-of-map position")
         self.trajectory_seeds = rng.integers(0, 2**63, size=self.samples, dtype=np.int64)
         self._cache = {}
+        self._tapes = {}
 
         @lru_cache(maxsize=32768)
         def project(position, reference):
@@ -89,8 +90,10 @@ class JointProgressEvaluator:
         initial_distances = np.hypot(offset[..., 0], offset[..., 1])
         # Stack per-trajectory streams along the sample axis, preserving exactly
         # the scalar RNG consumption and short/long-prefix correspondence.
-        draws = np.stack([np.random.default_rng(seed).random((horizon, fleet))
-                          for seed in self.trajectory_seeds], axis=1)
+        if horizon not in self._tapes:
+            self._tapes[horizon] = np.stack([np.random.default_rng(seed).random((horizon, fleet))
+                                             for seed in self.trajectory_seeds], axis=1)
+        draws = self._tapes[horizon]
         stalled = np.zeros(self.samples)
         acceleration_cost = np.zeros(self.samples)
         previous_displacement = np.zeros_like(state)

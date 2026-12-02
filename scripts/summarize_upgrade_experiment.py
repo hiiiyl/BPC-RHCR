@@ -96,6 +96,9 @@ def read_episodes(directory, *, source_root=None, upstream_root=None, require_so
         if source_id != protocol_hash and (require_source_id or source_id is not None):
             raise ValueError("episode protocol/source fingerprint differs or is missing")
         steps = episode["steps"]
+        arm_budget = protocol.get("arm_discrete_budgets", {}).get(episode["arm"], discrete_budget)
+        if not _probability(arm_budget):
+            raise ValueError("invalid arm-specific discrete budget")
         if not _probability(episode["initial_cohort_completion_fraction"]):
             raise ValueError("invalid initial-cohort completion fraction")
         if not 0 <= episode["initial_cohort_restricted_wait"] <= steps:
@@ -126,9 +129,9 @@ def read_episodes(directory, *, source_root=None, upstream_root=None, require_so
                     raise ValueError("continuous outcome event unions do not reconcile")
                 previous = row
             physical = cycle["continuous_risk"]
-            if episode["arm"] == "DA" and not physical:
+            if episode["arm"] in ("DA", "DP", "DG") and not physical:
                 raise ValueError("DA episode lacks a continuous forecast")
-            if episode["arm"] != "DA" and physical:
+            if episode["arm"] not in ("DA", "DP", "DG") and physical:
                 raise ValueError("unexpected continuous forecast for a baseline/ablation")
             if physical:
                 if str(selected) not in physical or str(issued) not in physical:
@@ -150,11 +153,11 @@ def read_episodes(directory, *, source_root=None, upstream_root=None, require_so
                 if cycle["telemetry_step"] != expected_anchor:
                     raise ValueError("physical telemetry is not delayed according to protocol")
             feasible = cycle["model_budget_feasible"]
-            if episode["arm"] in ("A6", "DA"):
+            if episode["arm"] in ("A6", "DA", "DP", "DG"):
                 if not isinstance(feasible, bool):
                     raise ValueError("upgraded controller lacks a model feasibility decision")
                 unsafe = physical[str(selected)]["unsafe_probability"] if physical else 0.
-                expected = cycle["risk"][str(selected)] <= discrete_budget + 1e-12 and unsafe <= continuous_budget + 1e-12
+                expected = cycle["risk"][str(selected)] <= arm_budget + 1e-12 and unsafe <= continuous_budget + 1e-12
                 if feasible != expected:
                     raise ValueError("model budget feasibility flag is inconsistent")
             elif feasible is not None:
@@ -246,20 +249,20 @@ def grouped_metrics(episodes, continuous_budget=.05):
     return values, bins
 
 
-def paired_contrasts(episodes, reference, fleet, delay, rng, *, resamples=5000, continuous_budget=.05):
-    """DA minus reference; one bootstrap draw is a complete seed cluster."""
-    by_arm = {arm: {} for arm in ("DA", reference)}
+def paired_contrasts(episodes, reference, fleet, delay, rng, *, resamples=5000, continuous_budget=.05, target="DA"):
+    """Selected arm minus reference; one bootstrap draw is a complete seed cluster."""
+    by_arm = {arm: {} for arm in (target, reference)}
     for episode in episodes:
         if episode["arm"] in by_arm:
             key = episode["seed"], episode["fleet"], episode["delay"]
             by_arm[episode["arm"]][key] = episode_metrics(episode, continuous_budget)
-    if by_arm["DA"].keys() != by_arm[reference].keys():
+    if by_arm[target].keys() != by_arm[reference].keys():
         raise ValueError("paired comparison has missing episode keys")
     output = []
     for metric in METRICS:
         by_seed = defaultdict(list)
-        for key, target in by_arm["DA"].items():
-            value, base = target[metric], by_arm[reference][key][metric]
+        for key, metrics in by_arm[target].items():
+            value, base = metrics[metric], by_arm[reference][key][metric]
             if value is not None and base is not None:
                 by_seed[key[0]].append(value - base)
         if not by_seed:
@@ -269,7 +272,7 @@ def paired_contrasts(episodes, reference, fleet, delay, rng, *, resamples=5000, 
         if len(differences) > 1:
             indices = rng.integers(0, len(differences), size=(resamples, len(differences)))
             low, high = map(float, np.quantile(differences[indices].mean(axis=1), (.025, .975)))
-        output.append({"fleet": fleet, "delay": delay, "arm": "DA", "reference": reference,
+        output.append({"fleet": fleet, "delay": delay, "arm": target, "reference": reference,
                        "metric": metric, "paired_seeds": len(differences),
                        "paired_episodes": sum(map(len, by_seed.values())),
                        "delta": float(differences.mean()), "ci_lower": low, "ci_upper": high,
@@ -311,12 +314,15 @@ def summarize(directory, *, source_root=None, upstream_root=None, require_source
         reasons.extend(scope | {"reason": reason, "count": count} for reason, count in sorted(counts.items()))
     differences = []
     rng = np.random.default_rng(918374)
-    if "DA" in protocol["arms"]:
+    for target in ("DA", "DP", "DG"):
+        if target not in protocol["arms"]:
+            continue
         for (fleet, delay), rows in sorted(conditions.items(), key=lambda item: repr(item[0])):
-            for reference in ("A5", "RCSR", "A6"):
-                if reference in protocol["arms"]:
+            for reference in ("A5", "RCSR", "A6", "DA", "DP"):
+                if reference != target and reference in protocol["arms"]:
                     differences.extend(paired_contrasts(rows, reference, fleet, delay, rng,
-                                                       resamples=resamples, continuous_budget=budget))
+                                                       resamples=resamples, continuous_budget=budget,
+                                                       target=target))
     write_csv(directory / "summary.csv", summary)
     write_csv(directory / "paired_differences.csv", differences)
     write_csv(directory / "calibration.csv", bins)

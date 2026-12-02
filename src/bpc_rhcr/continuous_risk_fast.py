@@ -86,7 +86,7 @@ def _segment_rectangle_squared(ax, ay, bx, by, lx, ly, ux, uy):
 
 @njit(cache=True)
 def integrate_batch(positions, velocities, targets, buildings, cell_size, dt,
-                    substeps, v_max, a_max, radius, kp, kd, close_distance, collect_risk):
+                    substeps, v_max, a_max, radius, kp, kd, close_distance, collect_risk, collect_minimum):
     """Identical actuator and geometry to continuous_risk.integrate_waypoints."""
     p, v = positions.copy(), velocities.copy()
     samples, agents = p.shape[:2]
@@ -117,13 +117,18 @@ def integrate_batch(positions, velocities, targets, buildings, cell_size, dt,
             pair = 0
             for i in range(agents):
                 for j in range(i + 1, agents):
-                    squared = _point_segment_squared(
-                        0., 0., before[sample, i, 0] - before[sample, j, 0],
-                        before[sample, i, 1] - before[sample, j, 1],
-                        p[sample, i, 0] - p[sample, j, 0], p[sample, i, 1] - p[sample, j, 1])
-                    contacts[sample, pair] |= squared <= (2 * radius)**2
-                    close[sample, pair] |= squared < close_distance**2
-                    minimum[sample, pair] = min(minimum[sample, pair], math.sqrt(squared))
+                    ax = before[sample, i, 0] - before[sample, j, 0]
+                    ay = before[sample, i, 1] - before[sample, j, 1]
+                    bx = p[sample, i, 0] - p[sample, j, 0]
+                    by = p[sample, i, 1] - p[sample, j, 1]
+                    outside = (min(ax, bx) > close_distance or max(ax, bx) < -close_distance
+                               or min(ay, by) > close_distance or max(ay, by) < -close_distance)
+                    if collect_minimum or not outside:
+                        squared = _point_segment_squared(0., 0., ax, ay, bx, by)
+                        contacts[sample, pair] |= squared <= (2 * radius)**2
+                        close[sample, pair] |= squared < close_distance**2
+                        if collect_minimum:
+                            minimum[sample, pair] = min(minimum[sample, pair], math.sqrt(squared))
                     pair += 1
             for agent in range(agents):
                 ax, ay = before[sample, agent, 0], before[sample, agent, 1]
@@ -133,9 +138,9 @@ def integrate_batch(positions, velocities, targets, buildings, cell_size, dt,
                                               or max(ay, by) > height * cell_size - radius)
                 if obstacles[sample, agent]:
                     continue
-                left = max(0, int(math.floor((min(ax, bx) - radius) / cell_size)))
+                left = max(0, int(math.ceil((min(ax, bx) - radius) / cell_size)) - 1)
                 right = min(width - 1, int(math.floor((max(ax, bx) + radius) / cell_size)))
-                lower = max(0, int(math.floor((min(ay, by) - radius) / cell_size)))
+                lower = max(0, int(math.ceil((min(ay, by) - radius) / cell_size)) - 1)
                 upper = min(height - 1, int(math.floor((max(ay, by) + radius) / cell_size)))
                 for x in range(left, right + 1):
                     for y in range(lower, upper + 1):
