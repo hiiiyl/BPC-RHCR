@@ -49,7 +49,7 @@ The original revision runner imports TaskHistoryComponentEstimator inside run_ep
         estimator = Capture.last_instance
         joint_belief = estimator.get_joint_belief()
 
-The patch is process-local and is restored when the context exits. Use the original runner's one-process-per-episode isolation; do not share this class patch between concurrent threads. If history conditioning has zero likelihood and the RCSR control path falls back to the same-cycle unconditioned component posterior, the mixin retains the last successful posterior rather than exposing a partial failed capture.
+The patch is process-local and is restored when the context exits. Use the original runner's one-process-per-episode isolation. If history conditioning has zero likelihood, the default getter retains RCSR's same-cycle unconditioned posterior. The conditioned getter has a value only after successful conditioning at the current planning step.
 
 ## 4. Use the original RHCR space-time solver for local repair
 
@@ -101,6 +101,21 @@ For each risk-connected component, the adapter reserves all unaffected paths, re
         local_planner=local_planner,
     )
 
-    # Issue result.command_references() over result.commitment.selected_horizon.
+    # References are UAV-major and holds are step-major.
+    for references, holds in zip(zip(*result.command_references()), result.issued_holds):
+        # At dispatch, record the reference indices and holds in the command ledger.
+        env._execute_controlled_step(list(references), 0.25, hold_mask=list(holds))
+
+The controller models the synchronized discrete Task-History branch with
+nominal waypoint indices. Supply the RCSR goal-release mask when it is valid
+for the candidate's analyzed prefix. Wait fallbacks remain explicit holds.
+A repaired moving path no longer inherits release from its former wait path.
+The optional forward-index controller needs its own reference-selection integration.
+
+When using RCSR's no-following option, configure the local adapter with the
+same option. BPC validates accepted local repairs against the global planner's
+following rule. Explicit BPC graph thresholds apply to both the initial risk
+graph and local repair. With a repair engine configured, its thresholds supply
+the defaults.
 
 The risk budget and graph thresholds are development hyperparameters. Calibrate them on development seeds, freeze them, and evaluate on new held-out seeds. The default values are executable starting points, not validated safety thresholds.

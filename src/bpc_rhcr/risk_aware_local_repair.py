@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from math import hypot
 from typing import Mapping, Protocol, Sequence
 
+import numpy as np
+
 from .risk_conflict_graph import RiskConflictGraph, build_risk_conflict_graph
 from .motion import validate_joint_paths
 from .belief_predictive_rollout import JointBeliefPredictor
@@ -46,6 +48,7 @@ class RepairResult:
     failed_components: tuple[tuple[int, ...], ...]
     fallback_used: bool
     planning_attempts: int
+    rejection_reasons: tuple[str, ...] = ()
 
 
 class RiskAwareLocalRepair:
@@ -95,20 +98,31 @@ class RiskAwareLocalRepair:
         planner: ComponentPlanner,
         initial_rollout: RolloutResult | None = None,
         release_mask: Sequence[bool] | None = None,
+        risk_threshold: float | None = None,
+        intervention_threshold: float | None = None,
+        forbid_following: bool = False,
     ) -> RepairResult:
+        if not np.array_equal(self.predictor.buildings, np.asarray(buildings, dtype=bool)):
+            raise ValueError("repair map differs from the JBPR prediction map")
         paths = tuple(tuple(tuple(point) for point in path) for path in candidate_paths)
         if len(paths) != belief.agent_count or len(starts) != belief.agent_count or len(goals) != belief.agent_count:
             raise ValueError("starts, goals, paths and belief must have the same fleet size")
         before = initial_rollout or self.predictor.predict(
             belief, paths, horizon=horizon, release_mask=release_mask
         )
+        if before.deviation_probability != self.predictor.deviation_probability:
+            raise ValueError("initial rollout and repair use different execution deviation probabilities")
         if before.max_horizon < horizon:
             raise ValueError("initial rollout does not cover the repair horizon")
+        if risk_threshold is None:
+            risk_threshold = self.risk_threshold
+        if intervention_threshold is None:
+            intervention_threshold = self.intervention_threshold
         graph_before = build_risk_conflict_graph(
             before.at(horizon),
             node_count=belief.agent_count,
-            risk_threshold=self.risk_threshold,
-            intervention_threshold=self.intervention_threshold,
+            risk_threshold=risk_threshold,
+            intervention_threshold=intervention_threshold,
         )
         current_rollout = before
         current_paths = paths
@@ -117,6 +131,7 @@ class RiskAwareLocalRepair:
         rejected: list[tuple[int, ...]] = []
         failed: list[tuple[int, ...]] = []
         attempts = 0
+        reasons = []
 
         for initial_component in graph_before.components():
             repair_ids = set(initial_component)
@@ -133,6 +148,9 @@ class RiskAwareLocalRepair:
                     horizon=len(current_paths[0]) - 1,
                 )
                 if not proposal.success:
+                    reasons.append(proposal.reason or 'planner_failed')
+                    if not proposal.blocker_ids <= set(range(belief.agent_count)):
+                        raise ValueError("component planner returned an invalid blocker ID")
                     new_blockers = set(proposal.blocker_ids) - repair_ids
                     if new_blockers and expansion_count < self.max_component_expansions:
                         repair_ids.update(new_blockers)
@@ -153,9 +171,15 @@ class RiskAwareLocalRepair:
                     buildings,
                     candidate,
                     starts,
-                    forbid_following=self.forbid_following,
+                    forbid_following=self.forbid_following or forbid_following,
                 ):
+                    reasons.append("fleet_window_invalid")
                     failed.append(tuple(sorted(repair_ids)))
+                    break
+
+                if tuple(map(tuple, candidate)) == current_paths:
+                    reasons.append("identical_paths")
+                    rejected.append(tuple(sorted(repair_ids)))
                     break
 
                 candidate_rollout = self.predictor.predict(
@@ -180,6 +204,10 @@ class RiskAwareLocalRepair:
                     repaired.append(tuple(sorted(repair_ids)))
                     accepted_component = True
                 else:
+                    if new_score > old_score - self.min_score_improvement:
+                        reasons.append("insufficient_fleet_score_improvement")
+                    if new_cost > cost_limit + 1e-9:
+                        reasons.append("route_cost_limit")
                     rejected.append(tuple(sorted(repair_ids)))
                 break
 
@@ -191,8 +219,8 @@ class RiskAwareLocalRepair:
         graph_after = build_risk_conflict_graph(
             current_rollout.at(horizon),
             node_count=belief.agent_count,
-            risk_threshold=self.risk_threshold,
-            intervention_threshold=self.intervention_threshold,
+            risk_threshold=risk_threshold,
+            intervention_threshold=intervention_threshold,
         )
         return RepairResult(
             paths=current_paths,
@@ -206,6 +234,7 @@ class RiskAwareLocalRepair:
             failed_components=tuple(failed),
             fallback_used=bool(failed),
             planning_attempts=attempts,
+            rejection_reasons=tuple(reasons),
         )
 
     def _risk_score(self, risk, horizon: int, agent_count: int) -> float:

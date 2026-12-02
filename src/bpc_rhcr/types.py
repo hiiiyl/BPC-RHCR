@@ -100,6 +100,12 @@ class JointBelief:
         covered = [agent for factor in self.factors for agent in factor.agent_ids]
         if sorted(covered) != list(range(self.agent_count)):
             raise ValueError("component factors must partition agent IDs 0..N-1 exactly once")
+        previous_cells = set()
+        for factor in self.factors:
+            cells = {point for state, _ in factor.states for point in state}
+            if previous_cells & cells:
+                raise ValueError("independent posterior factors have overlapping position support")
+            previous_cells.update(cells)
 
     @property
     def support_size(self) -> int:

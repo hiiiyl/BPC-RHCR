@@ -59,13 +59,15 @@ See docs/INTEGRATION.md for attaching the posterior-capture mixin to the origina
 
 ## Risk semantics
 
-JBPR reports **pre-filter conflict-attempt risk**: the probability that at least one pair proposes a vertex conflict, edge swap, or diagonal crossing during a committed prefix. It separately reports safety-filter intervention probability and expected intervention count. It does not label a safety-filtered discrete conflict attempt as a physical collision. Continuous collision and near-miss claims require a continuous dynamics evaluation.
+JBPR reports **pre-filter conflict-attempt risk**: the probability that at least one pair attempts a vertex conflict, edge swap, entry into a start-occupied cell, or diagonal crossing during a committed prefix. Expected conflict counts use one event per pair and step. Safety-filter intervention probability and expected intervened UAV-steps are separate metrics. Continuous collision and near-miss claims require a continuous dynamics evaluation.
 
 The risk curve is estimated from the same sampled trajectories for every prefix, so cumulative conflict probability is nondecreasing with prefix length.
 
 ## Research protocol
 
 Use the original RCSR seeds for integration and development checks only. Freeze thresholds before running new held-out seeds. Compare against the accepted RCSR-RHCR implementation with identical maps, tasks, communication traces, and random tapes. Report paired seed-level confidence intervals, calibration of predicted risk, planning runtime, throughput, P90 response time, start error, interventions, and physical collision/near-miss outcomes separately.
+
+See [the formal experiment protocol](docs/formal-experiment.md) for the A0–A5 configurations, frozen seed panel, metric definitions, and reproduction commands.
 
 ## Scope
 

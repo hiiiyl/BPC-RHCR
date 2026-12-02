@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "bpc-rhcr"
-version = "0.1.0"
+version = "0.2.0"
 description = "Belief-predictive conflict-aware rolling-horizon coordination for multi-UAV systems"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -12,6 +12,7 @@ dependencies = ["numpy>=1.24"]
 
 [project.optional-dependencies]
 test = ["pytest>=7.4"]
+experiment = ["numba>=0.61", "scipy>=1.10"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
