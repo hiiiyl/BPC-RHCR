@@ -48,6 +48,7 @@ class RepairResult:
     failed_components: tuple[tuple[int, ...], ...]
     fallback_used: bool
     planning_attempts: int
+    rejection_reasons: tuple[str, ...] = ()
 
 
 class RiskAwareLocalRepair:
@@ -130,6 +131,7 @@ class RiskAwareLocalRepair:
         rejected: list[tuple[int, ...]] = []
         failed: list[tuple[int, ...]] = []
         attempts = 0
+        reasons = []
 
         for initial_component in graph_before.components():
             repair_ids = set(initial_component)
@@ -146,6 +148,7 @@ class RiskAwareLocalRepair:
                     horizon=len(current_paths[0]) - 1,
                 )
                 if not proposal.success:
+                    reasons.append(proposal.reason or 'planner_failed')
                     if not proposal.blocker_ids <= set(range(belief.agent_count)):
                         raise ValueError("component planner returned an invalid blocker ID")
                     new_blockers = set(proposal.blocker_ids) - repair_ids
@@ -170,7 +173,13 @@ class RiskAwareLocalRepair:
                     starts,
                     forbid_following=self.forbid_following or forbid_following,
                 ):
+                    reasons.append("fleet_window_invalid")
                     failed.append(tuple(sorted(repair_ids)))
+                    break
+
+                if tuple(map(tuple, candidate)) == current_paths:
+                    reasons.append("identical_paths")
+                    rejected.append(tuple(sorted(repair_ids)))
                     break
 
                 candidate_rollout = self.predictor.predict(
@@ -195,6 +204,10 @@ class RiskAwareLocalRepair:
                     repaired.append(tuple(sorted(repair_ids)))
                     accepted_component = True
                 else:
+                    if new_score > old_score - self.min_score_improvement:
+                        reasons.append("insufficient_fleet_score_improvement")
+                    if new_cost > cost_limit + 1e-9:
+                        reasons.append("route_cost_limit")
                     rejected.append(tuple(sorted(repair_ids)))
                 break
 
@@ -221,6 +234,7 @@ class RiskAwareLocalRepair:
             failed_components=tuple(failed),
             fallback_used=bool(failed),
             planning_attempts=attempts,
+            rejection_reasons=tuple(reasons),
         )
 
     def _risk_score(self, risk, horizon: int, agent_count: int) -> float:

@@ -67,6 +67,8 @@ The risk curve is estimated from the same sampled trajectories for every prefix,
 
 Use the original RCSR seeds for integration and development checks only. Freeze thresholds before running new held-out seeds. Compare against the accepted RCSR-RHCR implementation with identical maps, tasks, communication traces, and random tapes. Report paired seed-level confidence intervals, calibration of predicted risk, planning runtime, throughput, P90 response time, start error, interventions, and physical collision/near-miss outcomes separately.
 
+See [the formal experiment protocol](docs/formal-experiment.md) for the A0–A5 configurations, frozen seed panel, metric definitions, and reproduction commands.
+
 ## Scope
 
 This is a research implementation, not certified flight-control software.

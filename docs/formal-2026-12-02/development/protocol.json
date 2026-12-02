@@ -1,0 +1,55 @@
+{
+  "seeds": [
+    9400
+  ],
+  "fleets": [
+    6
+  ],
+  "delays": [
+    2
+  ],
+  "steps": 24,
+  "samples": 128,
+  "arms": [
+    "A0",
+    "A1",
+    "A2",
+    "A3",
+    "A4",
+    "A5"
+  ],
+  "budget": 0.05,
+  "arm_definitions": {
+    "A0": "RCSR Task-History, nominal fixed two-step commitment",
+    "A1": "BPC audited rollout and adaptive commitment, no local repair",
+    "A2": "BPC audited rollout, original repair and adaptive commitment",
+    "A3": "New first-step risk and dispatch, original path repair",
+    "A4": "Audited risk and commitment, new short-prefix path repair",
+    "A5": "New first-step risk, new short-prefix path repair and dispatch"
+  },
+  "python": "3.10.11",
+  "numpy": "2.2.6",
+  "source_sha256": {
+    "scripts/formal_experiment.py": "1d9ad3f655acd391c8850c27f868a2ff300b59b3b0153604f89c0e31efcc6c40",
+    "src/bpc_rhcr/__init__.py": "1b4c78b74f40a13965a77a6316216a108f92b187acb4c1e8eca3ec6ddf7c27c0",
+    "src/bpc_rhcr/adaptive_commitment.py": "99902cd557eb67ed61be1a038ab9c68c7d143bf026f2036a2125fb8fae030a5e",
+    "src/bpc_rhcr/belief_predictive_rollout.py": "2ccc2235ae19382041ce373c5832eb82b23a512acd4f56fa45f5e9e6e0affbd4",
+    "src/bpc_rhcr/commitment.py": "7e5104b0d3e28077efbe42ff3341cfc43f60f9aec13ed6ff6b5e662307df5e20",
+    "src/bpc_rhcr/conflict_graph.py": "8aa48a6348d6030cda16f76f5db46c4c90cc556cce0f2c3e252f1b4e0ed9a58d",
+    "src/bpc_rhcr/controller.py": "6b0f6a9bdab7f003810aa75c6f06751867eeee0c123de347f269c80455d07984",
+    "src/bpc_rhcr/fast_rollout.py": "2b9881aa04e5cc6096a9b0be11a1d055393b8b50233fb04b3ac4f691cf9ced62",
+    "src/bpc_rhcr/integrations/__init__.py": "6e94e671b3f8b7a50ebf1bb68d02479e9f6472236b0f2bead3335282d02abdec",
+    "src/bpc_rhcr/integrations/rcsr_component.py": "6814d4ad4ffee75d7f815c47fec45633c522b9f74a0302ef76a8a79856766761",
+    "src/bpc_rhcr/integrations/rhcr.py": "b8f959e8b0e6fe14595a7443e89a023e38c2a9f994a6518d6b23241647126ea6",
+    "src/bpc_rhcr/joint_posterior.py": "af3513df493099a4a4bbcf68e2c017054dc8f5e65af283d9cc9b367eb6c5362f",
+    "src/bpc_rhcr/local_repair.py": "ce4039a3ea7829206bba4c3015e8ccdd646872355209274b58eead79d5626b37",
+    "src/bpc_rhcr/motion.py": "997c27d94754f156e42a73b9e68f919ebf351b297d9cb374ab2e0ec74cc683b2",
+    "src/bpc_rhcr/posterior.py": "1844847f7ed1ff34bfb83a36f79315bbab74f6d1f713d1df4d67828b939794b0",
+    "src/bpc_rhcr/predictive.py": "6d7a5cf7d33813f2733c36a097debec10da0ba453958732341e5b4cd015693a2",
+    "src/bpc_rhcr/risk_aware_local_repair.py": "43772d8769e3aeec1cdb31ebbef703dd7d9b369ae4e21b7f191d1e6b1f92d064",
+    "src/bpc_rhcr/risk_conflict_graph.py": "ae097839dcaf02a5f984059348124bda21f9ad5388b6b5b38e1e47d8c66378a9",
+    "src/bpc_rhcr/short_horizon.py": "d334fb1df7ebd19646012d3c0965e93d6ba92c865d956ab78a7502c212b3ab6b",
+    "src/bpc_rhcr/short_repair.py": "0671f630a65500ac5d50b283d5c3c3870248a761f08270ad55122b2e0af30748",
+    "src/bpc_rhcr/types.py": "3faa3880ae52024bbc83a351961ed1961ef8bd00e3555244679ff8886ce3b304"
+  }
+}
