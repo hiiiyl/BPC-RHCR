@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.nb[ci]
+/upstream/
+/reruns/
+/raw/
+**/jit*/
+experiments/release/raw/
+experiments/release/tapes/
+experiments/release/sensitivity/

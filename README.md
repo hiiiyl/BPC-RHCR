@@ -1,72 +1,59 @@
 # BPC-RHCR
 
-Belief-Predictive Conflict-aware Rolling-Horizon Coordination for multi-UAV systems under delayed feedback.
+Code and results for **Predicting Task Completion for Lifelong UAV Fleet Coordination under Delayed Feedback**.
 
-This repository is the independent successor implementation to RCSR-RHCR. It does not modify or depend on a working-tree copy of the accepted repository. The integration adapters consume the original RCSR component posterior and RHCR planner through documented Python interfaces.
+BPC-RHCR estimates travel to service regions under delayed feedback, predicts task completions after tracking and conflict resolution, and screens swept trajectories. In the 1,000-step grid experiments it completed 0.8911 tasks per step with 0.483% unsafe steps. The corresponding RCSR-RHCR averages were 0.8395 and 1.211%.
 
-## Research implementation
+## Check the paper results
 
-The first implementation contains four connected stages:
+Use Python 3.10 in a clean environment. All paths below are relative to this repository.
 
-1. **Joint posterior interface** — captures the exact/particle joint state distribution of each RCSR interaction component. Correlations inside a component are retained. The factorization across disconnected components is explicit and matches the component decomposition used by RCSR.
-2. **Joint Belief Predictive Rollout (JBPR)** — samples complete joint states from the posterior, rolls candidate RHCR references through the deployed graph tracker and ordered joint safety filter, and estimates trajectory-level conflict probabilities.
-3. **Risk-weighted conflict graph** — turns pairwise trajectory risk, first-conflict time, and predicted intervention burden into repair components.
-4. **Risk-aware local repair and adaptive commitment** — replans only risk-connected UAV groups while reserving unaffected paths, validates repairs, and selects the longest candidate execution prefix that satisfies a fleet-level risk budget.
+```sh
+python -m pip install -r requirements.txt
+python verify.py
+python figures.py
+```
 
-The prediction model intentionally starts with the same fixed deviation probability as the RCSR baseline. This isolates the contribution of predictive coordination. Online action-conditioned execution-model learning and mixed-age joint smoothing are follow-on research, not silently mixed into this first implementation.
+The verification script checks the six-planner means, paired inputs and component comparisons, then recomputes the release experiments' paired estimates and bootstrap intervals from the episode tables. The plotting script writes Figures 3 and 4 in results/. Times New Roman must be installed to match the typeset figures.
 
-## Installation
+## Replay simulations
 
-Requires Python 3.10+ and NumPy.
+The simulator and the state reconstruction baseline come from the pinned RCSR-RHCR revision. Its source files are checked against the experiment manifests. Preserve LF line endings.
 
-    python -m pip install -e ".[test]"
-    pytest -q
+```sh
+git -c core.autocrlf=false clone https://github.com/hiiiyl/RCSR-RHCR.git upstream
+git -C upstream checkout 046e98c34411e0ff864ccdfa29079e79ceafe3e8
+python replay.py main-short 1
+python replay.py main-long 1
+python replay.py fair 1
+python replay.py matched 1
+python replay.py ablation 1
+python replay.py mismatch 1
+```
 
-## Minimal use
+The second argument is a zero-based episode index. Main rows follow results/main/episodes.csv filtered by horizon. Other panels use original_episodes.csv followed by additional_episodes.csv. The replay regenerates the random inputs from seed, fleet and horizon and compares their digest, throughput, contacts and closed near misses with the archived row. First runs include Numba compilation.
 
-    import numpy as np
-    from bpc_rhcr import (
-        ComponentFactor, JointBelief, JointBeliefPredictor,
-        AdaptiveCommitmentController, BPCController,
-    )
+The main implementation is in [service_prefix_controller.py](experiments/main/src/bpc_rhcr/service_prefix_controller.py) and [paired_allocator.py](experiments/main/src/bpc_rhcr/integrations/paired_allocator.py). The experiments directory keeps the runner and controller revision used by each protocol together. Run each protocol in a separate Python process. The external adapter implements the four additional comparison policies.
 
-    belief = JointBelief(
-        agent_count=2,
-        factors=(
-            ComponentFactor.from_mapping(
-                (0, 1),
-                {
-                    ((0, 0), (2, 0)): 0.5,
-                    ((0, 1), (2, 1)): 0.5,
-                },
-            ),
-        ),
-    )
+## Results by experiment
 
-    buildings = np.zeros((8, 8), dtype=bool)
-    predictor = JointBeliefPredictor(buildings, deviation_probability=0.25, samples=2048)
-    paths = [
-        [(0, 0), (1, 0), (2, 0), (3, 0)],
-        [(2, 0), (1, 0), (0, 0), (0, 1)],
-    ]
-    risk = predictor.predict(belief, paths, horizon=3)
-    decision = AdaptiveCommitmentController(
-        candidate_horizons=(1, 2, 3), risk_budget=0.10
-    ).choose(risk)
-    print(decision.selected_horizon)
+| Paper comparison | Records | Policy identifiers |
+| --- | --- | --- |
+| Figures 3 and 4 | [Main](results/main) | SP-Gated denotes BPC-RHCR and RCSR denotes RCSR-RHCR |
+| Table 1 | [120 steps](results/fair), [240 steps](results/matched) | A is RCSR, B is the guarded baseline, C is BPC-RHCR |
+| Component removal and speed mismatch | [Ablation](results/ablation), [Mismatch](results/mismatch) | Use combined estimates across seed clusters |
+| Table 2 and sensitivity | [Release](results/release) | Gate is BPC-RHCR, Direct uses expected-distance matching without paired acceptance |
+| Physical arrival at grid completion | [Arrival counts](results/arrival.csv) | end_both counts physical presence at the end of a grid completion step |
 
-See docs/INTEGRATION.md for attaching the posterior-capture mixin to the original Component + Task-History estimator and using the RHCR local-planner adapter without changing the RCSR repository.
+Throughput is measured in tasks per fleet step. Exposure is expressed in percent and differences in percentage points. The grid and body panels apply distinct task release criteria. Timing measurements depend on the host.
 
-## Risk semantics
+To regenerate the release experiments, run these scripts in order after setting up the simulator. They use multiple worker processes and save their own command histories locally. The repository includes episode-level measurements and summary tables. Generated traces and compilation caches are excluded.
 
-JBPR reports **pre-filter conflict-attempt risk**: the probability that at least one pair proposes a vertex conflict, edge swap, or diagonal crossing during a committed prefix. It separately reports safety-filter intervention probability and expected intervention count. It does not label a safety-filtered discrete conflict attempt as a physical collision. Continuous collision and near-miss claims require a continuous dynamics evaluation.
+```sh
+python experiments/release/panel.py
+python experiments/release/extend_matched.py
+python experiments/release/sensitivity.py
+python experiments/release/analyse.py
+```
 
-The risk curve is estimated from the same sampled trajectories for every prefix, so cumulative conflict probability is nondecreasing with prefix length.
-
-## Research protocol
-
-Use the original RCSR seeds for integration and development checks only. Freeze thresholds before running new held-out seeds. Compare against the accepted RCSR-RHCR implementation with identical maps, tasks, communication traces, and random tapes. Report paired seed-level confidence intervals, calibration of predicted risk, planning runtime, throughput, P90 response time, start error, interventions, and physical collision/near-miss outcomes separately.
-
-## Scope
-
-This is a research implementation, not certified flight-control software.
+The last command writes episodes.csv and effects.csv under experiments/release/ for comparison with results/release/.
